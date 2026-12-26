@@ -1,0 +1,1627 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>交易時段績效統計分析系統 (依開倉時間歸類)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- html2canvas Library for Image Export -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <!-- Google Fonts Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#f0f9ff',
+                            100: '#e0f2fe',
+                            500: '#0284c7',
+                            600: '#0369a1',
+                            700: '#075985',
+                        },
+                        asia: '#059669',   // Emerald
+                        europe: '#2563eb', // Royal Blue
+                        america: '#dc2626' // Red
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'Microsoft JhengHei', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.05);
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 4px;
+        }
+        .drag-active {
+            border-color: #0284c7 !important;
+            background-color: rgba(2, 132, 199, 0.08) !important;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col font-sans">
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed top-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <header class="bg-slate-900 text-white shadow-md sticky top-0 z-40">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="p-2 bg-brand-500 rounded-lg text-white">
+                    <i class="fa-solid fa-chart-pie text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold tracking-wide flex items-center gap-2">
+                        交易時段績效統計分析系統
+                        <span class="text-xs bg-emerald-500/20 text-emerald-300 font-normal px-2 py-0.5 rounded border border-emerald-500/30">4時段分類版</span>
+                    </h1>
+                    <p class="text-xs text-slate-400 hidden sm:block">支援 MT4 / MT5 單份與多份 HTML 歷史報告（依開倉時間 Open Time 分拆四個時段與對沖組合核對）</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2">
+                <button id="btn-export-text" onclick="copyFormattedReport()" class="px-3 py-1.5 text-xs sm:text-sm bg-brand-600 hover:bg-brand-500 text-white rounded-lg transition flex items-center gap-1.5 shadow-sm">
+                    <i class="fa-regular fa-copy"></i>
+                    <span>複製分析報告</span>
+                </button>
+                <button id="btn-export-image" onclick="exportReportToImage()" class="px-3 py-1.5 text-xs sm:text-sm bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition flex items-center gap-1.5 shadow-sm">
+                    <i class="fa-regular fa-image"></i>
+                    <span>儲存為圖片</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- Top Grid: Timezone Settings Card + File Upload Zone -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- Server Timezone Configuration Panel -->
+            <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center font-bold text-lg shadow-inner">
+                                <i class="fa-solid fa-clock"></i>
+                            </div>
+                            <h2 class="text-base font-bold text-slate-900">伺服器時區設定 (轉台灣時)</h2>
+                        </div>
+                        <div class="bg-emerald-50 border border-emerald-200 text-emerald-700 px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1">
+                            <span>目標: 台灣</span>
+                            <span class="bg-emerald-600 text-white px-1.5 py-0.5 rounded text-[10px]">UTC+8</span>
+                        </div>
+                    </div>
+
+                    <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+                        報告時間將自動換算為台灣當地時間（開倉時段分類將以換算後的台灣時間為準）。
+                    </p>
+
+                    <div class="space-y-3">
+                        <label class="block text-xs font-semibold text-slate-700">券商伺服器時區模式</label>
+                        <select id="server-timezone-select" onchange="onTimezoneChange()" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-slate-800 font-medium focus:outline-none focus:border-brand-500 shadow-sm">
+                            <option value="auto" selected>多數外匯券商 (自動夏令 GMT+3 / 冬令 GMT+2)</option>
+                            <option value="3">固定 GMT+3 (夏令時間 / 塞浦路斯)</option>
+                            <option value="2">固定 GMT+2 (冬令時間)</option>
+                            <option value="0">GMT 0 (倫敦標準時間)</option>
+                            <option value="-5">GMT-5 (美東時間 EST / 紐約)</option>
+                            <option value="custom">自訂偏移量 (Manual Offset)</option>
+                        </select>
+                        <div id="custom-offset-container" class="hidden pt-1 flex items-center gap-2">
+                            <span class="text-xs text-slate-600">自訂 GMT 偏移量:</span>
+                            <input type="number" id="custom-offset-val" value="3" min="-12" max="14" step="0.5" onchange="onTimezoneChange()" class="w-20 text-xs border border-slate-300 rounded-lg px-2 py-1 text-slate-800 font-mono">
+                            <span class="text-xs text-slate-400">小時</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-5 p-3.5 bg-brand-50/70 border border-brand-100 rounded-xl text-xs text-brand-900 flex items-start gap-2.5">
+                    <i class="fa-solid fa-circle-info text-brand-600 mt-0.5 text-sm"></i>
+                    <div>
+                        <span class="font-semibold">貼心提醒：</span>多數外匯券商 (如 IC Markets, Pepperstone) 夏令慢台灣 5 小時，冬令慢 6 小時。系統將依日期自動切換，並確保真實交易日嚴格計算為 5 天。
+                    </div>
+                </div>
+            </div>
+
+            <!-- File Upload Dropzone -->
+            <div class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col justify-between">
+                <div>
+                    <div class="flex justify-between items-center mb-3">
+                        <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                            <i class="fa-solid fa-cloud-arrow-up text-brand-500"></i>
+                            上傳交易報告文件 (HTML / HTM)
+                        </h2>
+                        <div class="flex items-center gap-2">
+                            <span id="file-count-badge" class="text-xs bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full font-medium">尚未選擇檔案</span>
+                            <button id="btn-clear-files" onclick="clearAllUploadedFiles()" class="hidden text-xs text-rose-600 hover:text-rose-700 font-medium px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 transition">
+                                <i class="fa-solid fa-trash-can mr-1"></i>清空檔案
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="drop-zone" onclick="document.getElementById('file-input').click()" 
+                         class="w-full border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer hover:border-brand-500 hover:bg-brand-50/30 transition flex flex-col items-center justify-center min-h-[140px]">
+                        <input type="file" id="file-input" accept=".html,.htm" multiple class="hidden" onchange="handleFileSelect(event)">
+                        <div class="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center text-slate-400 mb-2 group-hover:bg-brand-100 group-hover:text-brand-500 transition">
+                            <i class="fa-solid fa-folder-plus text-2xl text-brand-500"></i>
+                        </div>
+                        <p class="text-sm font-medium text-slate-700 mb-1">拖拽 HTML 檔案或 <span class="font-bold text-brand-600">整包資料夾</span> 至此，或 <span class="text-brand-600 font-semibold underline">點擊瀏覽檔案</span></p>
+                        <p class="text-xs text-slate-400">支援多批次選取追加、MT4 / MT5 報告，自動遞迴搜尋資料夾內所有 HTML 檔</p>
+                    </div>
+                </div>
+
+                <div id="uploaded-files-list" class="mt-4 flex flex-wrap gap-2 max-h-24 overflow-y-auto custom-scrollbar"></div>
+            </div>
+
+        </div>
+
+        <!-- KPI Overview Grid -->
+        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
+            <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                <div class="text-xs font-medium text-slate-500 mb-1">總解析交易筆數</div>
+                <div id="kpi-total-trades" class="text-xl sm:text-2xl font-bold text-slate-800">0 筆</div>
+                <div id="kpi-total-lots" class="text-xs text-slate-500 mt-1">總平倉手數: 0.00 手</div>
+            </div>
+            <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                <div class="text-xs font-medium text-slate-500 mb-1">累積總淨收益</div>
+                <div id="kpi-net-profit" class="text-xl sm:text-2xl font-bold text-slate-800">$0.00</div>
+                <div id="kpi-avg-trade" class="text-xs text-slate-500 mt-1">均筆損益: $0.00</div>
+            </div>
+            <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                <div class="text-xs font-medium text-slate-500 mb-1">交易標的物 (商品)</div>
+                <div id="kpi-symbol" class="text-base font-bold text-amber-600 truncate" title="--">--</div>
+                <div id="kpi-symbol-sub" class="text-xs text-slate-500 mt-1">交易商品清單</div>
+            </div>
+            <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                <div class="text-xs font-medium text-slate-500 mb-1">最佳獲利時段</div>
+                <div id="kpi-best-session" class="text-xl sm:text-2xl font-bold text-emerald-600">--</div>
+                <div id="kpi-best-profit" class="text-xs text-slate-500 mt-1">收益: $0.00</div>
+                <div id="kpi-best-level" class="text-xs text-slate-500 mt-0.5">EA級數: --</div>
+            </div>
+            <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                <div class="text-xs font-medium text-slate-500 mb-1">實際交易天數</div>
+                <div id="kpi-date-range" class="text-xs font-bold text-slate-800 mt-1">-- ~ --</div>
+                <div id="kpi-win-loss" class="text-xs text-slate-500 mt-1">勝率: 0.00% (0勝/0敗)</div>
+            </div>
+            <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                <div class="text-xs font-medium text-slate-500 mb-1">交易券商</div>
+                <div id="kpi-broker" class="text-base font-bold text-slate-800 truncate" title="--">--</div>
+                <div id="kpi-broker-sub" class="text-xs text-slate-500 mt-1">平台伺服器</div>
+            </div>
+        </div>
+
+        <!-- Consolidated Summary Table -->
+        <section class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="p-6 pb-4 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <span class="w-2 h-5 bg-brand-600 rounded-full inline-block"></span>
+                        所有檔案【合併累積績效】總覽 (依台灣時間 4 時段)
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-1">匯整所有上傳報告之開倉時間（轉換為台灣時間）進行歸類統計：</p>
+                </div>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-sm">
+                    <thead>
+                        <tr class="bg-slate-100/80 text-slate-700 border-b border-slate-200 font-semibold text-xs uppercase">
+                            <th class="py-3.5 px-6">交易時段 (台灣時間)</th>
+                            <th class="py-3.5 px-4">總交易筆數</th>
+                            <th class="py-3.5 px-4">勝 / 敗</th>
+                            <th class="py-3.5 px-4">對沖組合 (雙賺 / 一賺一賠 / 雙巴)</th>
+                            <th class="py-3.5 px-4">勝率 (%)</th>
+                            <th class="py-3.5 px-4">總淨盈利 (USD)</th>
+                            <th class="py-3.5 px-4" title="折算為 0.01 手基準：每 0.01 手每天獲利 1 元 = 1 級">EA 獲利能力級數 (0.01手/日)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="session-table-body" class="divide-y divide-slate-100 font-mono text-xs sm:text-sm">
+                        <!-- Data rows injected dynamically -->
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Weekly Performance Table Section -->
+        <section id="weekly-reports-section" class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="p-5 pb-3 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <span class="w-2 h-5 bg-amber-500 rounded-full inline-block"></span>
+                        每週四餐級數明細統計 (Weekly Performance)
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-1">自動依週別分類計算每週實際交易天數、整體級數與四餐分別級數</p>
+                </div>
+            </div>
+
+            <div class="overflow-x-auto p-4">
+                <table class="w-full text-center border-collapse border border-slate-300 text-xs sm:text-sm font-mono">
+                    <thead>
+                        <tr class="bg-amber-100/80 text-slate-800 font-bold border-b border-slate-300">
+                            <th class="py-2.5 px-3 border border-slate-300 w-36">週別日期 (Mon - Fri)</th>
+                            <th class="py-2.5 px-3 border border-slate-300 w-20">天數</th>
+                            <th class="py-2.5 px-3 border border-slate-300 w-24">當週級數</th>
+                            <th class="py-2.5 px-3 border border-slate-300" colspan="4">四餐分別級數 (早餐 | 中餐 | 晚餐 | 宵夜)</th>
+                        </tr>
+                        <tr class="bg-amber-50/60 text-slate-600 text-[11px] font-semibold border-b border-slate-300">
+                            <th class="py-1 px-2 border border-slate-300">起始 ~ 結束</th>
+                            <th class="py-1 px-2 border border-slate-300">交易天</th>
+                            <th class="py-1 px-2 border border-slate-300">合計</th>
+                            <th class="py-1 px-2 border border-slate-300 bg-amber-100/40 text-amber-800">早餐 (05-14)</th>
+                            <th class="py-1 px-2 border border-slate-300 bg-blue-100/40 text-blue-800">中餐 (15-19)</th>
+                            <th class="py-1 px-2 border border-slate-300 bg-rose-100/40 text-rose-800">晚餐 (20-23)</th>
+                            <th class="py-1 px-2 border border-slate-300 bg-purple-100/40 text-purple-800">宵夜 (00-04)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="weekly-table-body" class="divide-y divide-slate-200">
+                        <tr>
+                            <td colspan="7" class="py-6 text-center text-slate-400 font-sans">尚未載入資料，請上傳 HTML 交易報告</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Individual File Breakdown Section -->
+        <div id="individual-reports-section" class="space-y-6 hidden">
+            <div class="flex items-center gap-2 pt-2">
+                <i class="fa-solid fa-folder-open text-brand-500 text-lg"></i>
+                <h2 class="text-base font-bold text-slate-900">各單一報告檔案獨立績效</h2>
+            </div>
+            <div id="individual-reports-container" class="space-y-6">
+                <!-- Dynamic per-file breakdown cards injected here -->
+            </div>
+        </div>
+
+    </main>
+
+    <footer class="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-400 mt-8">
+        交易時段績效統計工具 &copy; 2026 - 依據台灣時間 4 時段自動化 HTML 報告解析
+    </footer>
+
+    <script>
+        let allTrades = [];
+        let fileReports = []; 
+        let currentTzMode = 'auto'; // 'auto', '3', '2', '0', '-5', 'custom'
+        let customOffsetVal = 3;
+
+        // 儲存所有已上傳的原始檔案內容 (支援多批次追加與去重)
+        let rawFileContents = [];
+
+        document.addEventListener('DOMContentLoaded', () => {
+            setupDragAndDrop();
+            calculateAndRender();
+        });
+
+        function onTimezoneChange() {
+            const selectVal = document.getElementById('server-timezone-select').value;
+            currentTzMode = selectVal;
+            
+            const customContainer = document.getElementById('custom-offset-container');
+            if (selectVal === 'custom') {
+                customContainer.classList.remove('hidden');
+                customOffsetVal = parseFloat(document.getElementById('custom-offset-val').value) || 3;
+            } else {
+                customContainer.classList.add('hidden');
+            }
+
+            if (fileReports.length > 0 && allTrades.length > 0) {
+                reprocessFiles();
+                showToast(`已更新時區基準並重新計算分析結果`, 'info');
+            }
+        }
+
+        function setupDragAndDrop() {
+            const dropZone = document.getElementById('drop-zone');
+            if (!dropZone) return;
+
+            ['dragenter', 'dragover'].forEach(eventName => {
+                dropZone.addEventListener(eventName, (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dropZone.classList.add('drag-active');
+                }, false);
+            });
+
+            ['dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dropZone.classList.remove('drag-active');
+                }, false);
+            });
+
+            dropZone.addEventListener('drop', async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dropZone.classList.remove('drag-active');
+
+                const items = e.dataTransfer.items;
+                if (items && items.length > 0) {
+                    const files = await getAllFilesFromDataTransfer(items);
+                    if (files.length > 0) {
+                        processUploadedFiles(files);
+                    } else {
+                        showToast('未在此資料夾或路徑中找到任何 .html / .htm 檔案！', 'warning');
+                    }
+                }
+            });
+        }
+
+        // 遞迴解析 DataTransferItem (支援拖曳資料夾與深層子資料夾)
+        async function getAllFilesFromDataTransfer(items) {
+            const filePromises = [];
+
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                if (item.kind === 'file') {
+                    const entry = item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
+                    if (entry) {
+                        filePromises.push(scanFilesFromEntry(entry));
+                    } else {
+                        const file = item.getAsFile();
+                        if (file && (file.name.endsWith('.html') || file.name.endsWith('.htm'))) {
+                            filePromises.push(Promise.resolve([file]));
+                        }
+                    }
+                }
+            }
+
+            const nestedFiles = await Promise.all(filePromises);
+            return nestedFiles.flat();
+        }
+
+        function scanFilesFromEntry(entry) {
+            return new Promise((resolve) => {
+                if (entry.isFile) {
+                    entry.file(file => {
+                        if (file.name.endsWith('.html') || file.name.endsWith('.htm')) {
+                            resolve([file]);
+                        } else {
+                            resolve([]);
+                        }
+                    }, () => resolve([]));
+                } else if (entry.isDirectory) {
+                    const dirReader = entry.createReader();
+                    const readEntries = () => {
+                        dirReader.readEntries(async (entries) => {
+                            if (entries.length === 0) {
+                                resolve([]);
+                            } else {
+                                const entryPromises = entries.map(e => scanFilesFromEntry(e));
+                                const results = await Promise.all(entryPromises);
+                                resolve(results.flat());
+                            }
+                        }, () => resolve([]));
+                    };
+                    readEntries();
+                } else {
+                    resolve([]);
+                }
+            });
+        }
+
+        function handleFileSelect(event) {
+            const files = Array.from(event.target.files);
+            if (files.length > 0) {
+                processUploadedFiles(files);
+            }
+            // 清空 input 值的暫存，確保連續選擇相同檔名時仍可觸發 change 事件
+            event.target.value = '';
+        }
+
+        function processUploadedFiles(newFiles) {
+            const htmlFiles = newFiles.filter(f => f.name.endsWith('.html') || f.name.endsWith('.htm'));
+            if (htmlFiles.length === 0) {
+                showToast('請選擇或拖入副檔名為 .html 或 .htm 的交易報告檔案！', 'warning');
+                return;
+            }
+
+            showToast(`正在讀取 ${htmlFiles.length} 個檔案中，請稍候...`, 'info');
+
+            let newlyAddedCount = 0;
+            const existingFileKeys = new Set(rawFileContents.map(f => `${f.fileName}_${f.fileSize}`));
+
+            const readPromises = htmlFiles.map((file) => {
+                return new Promise((resolve) => {
+                    const fileKey = `${file.name}_${file.size}`;
+                    // 如果已存在相同的檔案，則自動跳過，防止重複載入
+                    if (existingFileKeys.has(fileKey)) {
+                        resolve();
+                        return;
+                    }
+
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        rawFileContents.push({
+                            fileName: file.name,
+                            fileSize: file.size,
+                            content: e.target.result
+                        });
+                        newlyAddedCount++;
+                        resolve();
+                    };
+                    reader.onerror = () => resolve();
+                    reader.readAsText(file);
+                });
+            });
+
+            Promise.all(readPromises).then(() => {
+                updateUploadedFilesUI();
+                reprocessFiles();
+
+                if (newlyAddedCount > 0) {
+                    showToast(`成功新增 ${newlyAddedCount} 個檔案！目前累計 ${rawFileContents.length} 個報告，共提取 ${allTrades.length} 筆交易。`, 'success');
+                } else {
+                    showToast(`選取的檔案皆已在上傳清單中，未重複新增。`, 'info');
+                }
+            });
+        }
+
+        function updateUploadedFilesUI() {
+            const fileListEl = document.getElementById('uploaded-files-list');
+            const countBadge = document.getElementById('file-count-badge');
+            const clearBtn = document.getElementById('btn-clear-files');
+
+            if (!fileListEl || !countBadge || !clearBtn) return;
+
+            fileListEl.innerHTML = '';
+
+            if (rawFileContents.length === 0) {
+                countBadge.innerText = '尚未選擇檔案';
+                clearBtn.classList.add('hidden');
+                return;
+            }
+
+            countBadge.innerText = `已載入 ${rawFileContents.length} 個 HTML 檔案`;
+            clearBtn.classList.remove('hidden');
+
+            rawFileContents.forEach((f, idx) => {
+                const badge = document.createElement('span');
+                badge.className = "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-brand-50 text-brand-700 text-xs font-medium border border-brand-200 shadow-sm";
+                // 不顯示實際檔名，以匿名編號代替以防止參數外流
+                badge.title = `HTML 報告 #${idx + 1}`;
+                badge.innerHTML = `
+                    <i class="fa-solid fa-file-code text-brand-500"></i>
+                    <span>HTML 報告 #${idx + 1}</span>
+                    <button onclick="removeSingleFile(${idx})" class="ml-1 text-slate-400 hover:text-rose-600 transition" title="移除此檔案">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                `;
+                fileListEl.appendChild(badge);
+            });
+        }
+
+        function removeSingleFile(index) {
+            if (index >= 0 && index < rawFileContents.length) {
+                const displayNum = index + 1;
+                rawFileContents.splice(index, 1);
+                updateUploadedFilesUI();
+                reprocessFiles();
+                showToast(`已移除檔案：HTML 報告 #${displayNum}`, 'info');
+            }
+        }
+
+        function clearAllUploadedFiles() {
+            rawFileContents = [];
+            allTrades = [];
+            fileReports = [];
+            updateUploadedFilesUI();
+            calculateAndRender();
+            showToast('已清空所有上傳檔案', 'info');
+        }
+
+        function reprocessFiles() {
+            fileReports = [];
+            allTrades = [];
+            const globalTicketSet = new Set();
+
+            rawFileContents.forEach((fileObj) => {
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(fileObj.content, 'text/html');
+
+                const meta = parseAccountMeta(doc, fileObj.content);
+                const parsed = parseHtmlReport(doc, fileObj.content);
+                parsed.forEach(t => t.fileName = fileObj.fileName);
+
+                // 單一檔案內去重與過濾
+                const uniqueTradesInFile = [];
+                parsed.forEach(t => {
+                    const tradeKey = (t.ticket && t.ticket !== 'N/A')
+                        ? `ticket_${t.ticket}`
+                        : `key_${t.openTime}_${t.type}_${t.symbol}_${t.lots}_${t.netProfit}`;
+
+                    if (!globalTicketSet.has(tradeKey)) {
+                        globalTicketSet.add(tradeKey);
+                        uniqueTradesInFile.push(t);
+                    }
+                });
+
+                const uniqueSymbols = Array.from(new Set(uniqueTradesInFile.map(t => t.symbol))).filter(Boolean);
+                
+                fileReports.push({
+                    fileName: fileObj.fileName,
+                    broker: meta.broker,
+                    accountType: meta.accountType,
+                    symbols: uniqueSymbols.length > 0 ? uniqueSymbols : ['XAUUSD'],
+                    trades: uniqueTradesInFile
+                });
+
+                allTrades.push(...uniqueTradesInFile);
+            });
+
+            calculateAndRender();
+        }
+
+        function parseAccountMeta(doc, htmlText) {
+            let broker = '未標示券商';
+            let accountType = '未標示';
+
+            const text = doc.body ? (doc.body.innerText || doc.body.textContent) : htmlText;
+            
+            const companyMatch = text.match(/(?:Company|Broker|券商|公司|伺服器|Server)\s*[:：]\s*([^\n\r<]+)/i);
+            if (companyMatch && companyMatch[1].trim()) {
+                const matched = companyMatch[1].trim();
+                if (!matched.toLowerCase().startsWith('account') && !/^\d+$/.test(matched)) {
+                    broker = matched;
+                }
+            }
+
+            if (broker === '未標示券商') {
+                const topElements = doc.querySelectorAll('b, font, div, td, h1, h2, h3, title');
+                for (let el of topElements) {
+                    const rawText = el.textContent ? el.textContent.trim().replace(/\s+/g, ' ') : '';
+                    if (!rawText) continue;
+                    
+                    const lower = rawText.toLowerCase();
+                    if (lower.includes('account:') || lower.startsWith('account') || 
+                        lower.includes('statement') || lower.includes('closed transactions') || 
+                        lower.includes('open trades') || lower.includes('orders') || 
+                        lower.includes('working orders') || lower.includes('deposit') ||
+                        lower.includes('name:') || lower.includes('currency:') || lower.includes('leverage:') ||
+                        /^\d+$/.test(rawText) || rawText.length < 3 || rawText.length > 80) {
+                        continue;
+                    }
+
+                    broker = rawText;
+                    break;
+                }
+            }
+
+            const lowerText = text.toLowerCase();
+            if (lowerText.includes('demo') || lowerText.includes('模擬') || lowerText.includes('practice') || lowerText.includes('contest')) {
+                accountType = 'Demo (模擬倉)';
+            } else if (lowerText.includes('real') || lowerText.includes('live') || lowerText.includes('真倉') || lowerText.includes('真實')) {
+                accountType = 'Real (真倉)';
+            }
+
+            return { broker, accountType };
+        }
+
+        function getServerOffsetForDate(year, month, day) {
+            if (currentTzMode === '3') return 3;
+            if (currentTzMode === '2') return 2;
+            if (currentTzMode === '0') return 0;
+            if (currentTzMode === '-5') return -5;
+            if (currentTzMode === 'custom') return customOffsetVal;
+
+            const d = new Date(Date.UTC(year, month, day));
+            const m = month + 1;
+            if (m > 3 && m < 10) return 3;
+            if (m === 3) {
+                const lastDay = new Date(Date.UTC(year, 3, 0)).getUTCDate();
+                const lastSun = lastDay - new Date(Date.UTC(year, 2, lastDay)).getUTCDay();
+                return day >= lastSun ? 3 : 2;
+            }
+            if (m === 10) {
+                const lastDay = new Date(Date.UTC(year, 10, 0)).getUTCDate();
+                const lastSun = lastDay - new Date(Date.UTC(year, 9, lastDay)).getUTCDay();
+                return day < lastSun ? 3 : 2;
+            }
+            return 2;
+        }
+
+        function parseTimeString(timeStr) {
+            if (!timeStr) return null;
+            timeStr = timeStr.replace(/\u00a0/g, ' ').trim();
+            
+            const parts = timeStr.split(/[\s\.\-\/:]+/);
+            if (parts.length >= 5) {
+                const year = parseInt(parts[0], 10);
+                const month = parseInt(parts[1], 10) - 1;
+                const day = parseInt(parts[2], 10);
+                const hour = parseInt(parts[3], 10);
+                const min = parseInt(parts[4], 10);
+                const sec = parts[5] ? parseInt(parts[5], 10) : 0;
+                
+                const serverOffset = getServerOffsetForDate(year, month, day);
+                
+                const serverUtcMs = Date.UTC(year, month, day, hour - serverOffset, min, sec);
+                const serverDate = new Date(serverUtcMs);
+
+                const taiwanUtcMs = serverUtcMs + (8 * 60 * 60 * 1000);
+                const taiwanDate = new Date(taiwanUtcMs);
+
+                return {
+                    serverDate: serverDate,
+                    serverYear: year,
+                    serverMonth: month,
+                    serverDay: day,
+                    serverHour: hour,
+                    serverMinute: min,
+                    taiwanDate: taiwanDate,
+                    taiwanYear: taiwanDate.getUTCFullYear(),
+                    taiwanMonth: taiwanDate.getUTCMonth(),
+                    taiwanDay: taiwanDate.getUTCDate(),
+                    taiwanHour: taiwanDate.getUTCHours(),
+                    taiwanMinute: taiwanDate.getUTCMinutes(),
+                    rawServerTimeStr: `${year}/${String(month+1).padStart(2,'0')}/${String(day).padStart(2,'0')} ${String(hour).padStart(2,'0')}:${String(min).padStart(2,'0')}:${String(sec).padStart(2,'0')}`
+                };
+            }
+            return null;
+        }
+
+        function getTaiwanSessionByHour(hour) {
+            if (hour >= 5 && hour < 15) return 'breakfast';
+            if (hour >= 15 && hour < 20) return 'lunch';
+            if (hour >= 20 && hour < 24) return 'dinner';
+            return 'latesnack';
+        }
+
+        function getReportDateRangeAndDays(trades) {
+            if (!trades || trades.length === 0) {
+                return { days: 1, startDate: null, endDate: null };
+            }
+
+            let startDate = trades[0].dateObj.serverDate;
+            let endDate = trades[0].dateObj.serverDate;
+            const uniqueServerTradingDays = new Set();
+
+            trades.forEach(t => {
+                if (t.dateObj) {
+                    const sDate = t.dateObj.serverDate;
+                    if (sDate < startDate) startDate = sDate;
+                    if (sDate > endDate) endDate = sDate;
+
+                    // 嚴格以券商原始開倉年月日 (Year, Month, Day) 為字串 Key，避免任何時區轉換導致日期偏移
+                    const year = t.dateObj.serverYear;
+                    const month = String(t.dateObj.serverMonth + 1).padStart(2, '0');
+                    const day = String(t.dateObj.serverDay).padStart(2, '0');
+                    
+                    // 檢查開倉當天是否為週末 (0: 週日, 6: 週六)
+                    const dayOfWeek = sDate.getUTCDay();
+                    if (dayOfWeek !== 0 && dayOfWeek !== 6) {
+                        const dayKey = `${year}-${month}-${day}`;
+                        uniqueServerTradingDays.add(dayKey);
+                    }
+                }
+            });
+
+            if (uniqueServerTradingDays.size === 0 && trades.length > 0) {
+                trades.forEach(t => {
+                    if (t.dateObj) {
+                        const dayKey = `${t.dateObj.serverYear}-${String(t.dateObj.serverMonth + 1).padStart(2, '0')}-${String(t.dateObj.serverDay).padStart(2, '0')}`;
+                        uniqueServerTradingDays.add(dayKey);
+                    }
+                });
+            }
+
+            const days = Math.max(1, uniqueServerTradingDays.size);
+            return { days, startDate, endDate };
+        }
+
+        function extractLotSize(cells, typeIndex) {
+            if (typeIndex === -1) return 0.01;
+            const candidateIndices = [typeIndex + 1, typeIndex - 1, typeIndex + 2, typeIndex - 2];
+            
+            for (let idx of candidateIndices) {
+                if (idx >= 0 && idx < cells.length) {
+                    const raw = cells[idx].replace(/\u00a0/g, ' ').replace(',', '.').trim();
+                    if (/^\d+(\.\d+)?$/.test(raw)) {
+                        const val = parseFloat(raw);
+                        if (!isNaN(val) && val > 0 && val < 1000) return val;
+                    }
+                }
+            }
+            return 0.01;
+        }
+
+        function parseHtmlReport(doc, htmlText) {
+            const rows = Array.from(doc.querySelectorAll('tr'));
+            const trades = [];
+            const dateRegex = /(\d{4}[\.\-\/]\d{2}[\.\-\/]\d{2}\s+\d{1,2}:\d{2}(:\d{2})?)/g;
+
+            let inPositionsSection = true;
+            let foundPositionsHeader = false;
+
+            rows.forEach(row => {
+                const rowText = row.textContent.trim();
+
+                if (rowText.includes('持倉') || rowText.includes('Positions') || rowText.includes('Closed Positions')) {
+                    inPositionsSection = true;
+                    foundPositionsHeader = true;
+                }
+                
+                if (foundPositionsHeader && (
+                    rowText.startsWith('訂單') || rowText.startsWith('Orders') || 
+                    rowText.startsWith('成交') || rowText.startsWith('Deals') || 
+                    rowText.includes('Working Orders') || rowText.includes('基於交易品種')
+                )) {
+                    inPositionsSection = false;
+                }
+
+                if (!inPositionsSection) return;
+
+                const cells = Array.from(row.querySelectorAll('td, th')).map(c => c.textContent.trim());
+                if (cells.length < 8) return;
+
+                const fullRowStr = cells.join(' ');
+                if (fullRowStr.includes('止損') && fullRowStr.includes('止盈') && (fullRowStr.includes('手續費') || fullRowStr.includes('隔夜利息'))) {
+                    return;
+                }
+
+                const dateMatches = fullRowStr.match(dateRegex);
+                const typeCell = cells.find(c => {
+                    const low = c.replace(/\u00a0/g, ' ').trim().toLowerCase();
+                    return low === 'buy' || low === 'sell';
+                });
+
+                if (typeCell && dateMatches && dateMatches.length >= 1) {
+                    const openTimeStr = dateMatches[0];
+                    const isUnclosed = dateMatches.length < 2 || fullRowStr.includes('未平倉');
+                    if (isUnclosed) return;
+
+                    const closeTimeStr = dateMatches[1];
+                    let ticket = 'N/A';
+                    let symbol = 'XAUUSD';
+                    let type = typeCell.toUpperCase();
+
+                    const intCell = cells.find(c => /^\d{6,11}$/.test(c.trim()));
+                    if (intCell) ticket = intCell.trim();
+
+                    const typeIndex = cells.indexOf(typeCell);
+                    let lots = extractLotSize(cells, typeIndex);
+
+                    if (typeIndex !== -1 && cells[typeIndex + 2]) {
+                        const cand = cells[typeIndex + 2].trim();
+                        if (cand && !/^\d+(\.\d+)?$/.test(cand) && /[a-zA-Z]/.test(cand) && cand.toLowerCase() !== 'buy' && cand.toLowerCase() !== 'sell') {
+                            symbol = cand;
+                        }
+                    }
+                    if (symbol === 'XAUUSD' || /^\d+(\.\d+)?$/.test(symbol)) {
+                        const symbolCell = cells.find(c => {
+                            const clean = c.trim();
+                            const low = clean.toLowerCase();
+                            return /^[A-Za-z0-9_\-\.]{3,15}$/.test(clean) && /[a-zA-Z]/.test(clean) && low !== 'buy' && low !== 'sell';
+                        });
+                        if (symbolCell) symbol = symbolCell.trim();
+                    }
+
+                    const numericCells = cells.map(c => parseFloat(c.replace(/\u00a0/g, '').replace(/\s/g, '').replace(',', '.'))).filter(n => !isNaN(n));
+                    let profitVal = 0, swapVal = 0, commVal = 0, taxVal = 0;
+
+                    const negativeOrFloatCells = cells.map(c => parseFloat(c.replace(/\u00a0/g, '').replace(/\s/g, '').replace(',', '.'))).filter(n => !isNaN(n));
+                    if (negativeOrFloatCells.length >= 3) {
+                        // MT4/MT5 報表標準結構：最後一個通常是 Profit，倒數第二個通常是 Swap，倒數第四個通常是 Commission
+                        profitVal = negativeOrFloatCells[negativeOrFloatCells.length - 1];
+                        swapVal = negativeOrFloatCells[negativeOrFloatCells.length - 2];
+                        
+                        // 尋找佣金與稅金欄位
+                        commVal = negativeOrFloatCells[negativeOrFloatCells.length - 4] < 0 ? negativeOrFloatCells[negativeOrFloatCells.length - 4] : (negativeOrFloatCells[negativeOrFloatCells.length - 3] < 0 ? negativeOrFloatCells[negativeOrFloatCells.length - 3] : 0);
+                    }
+
+                    // 完整計算真實淨利：包含 Profit + Commission + Taxes + Swap
+                    const netProfit = profitVal + commVal + taxVal + swapVal;
+                    const dateObj = parseTimeString(openTimeStr);
+
+                    if (dateObj) {
+                        const taiwanHour = dateObj.taiwanHour;
+                        trades.push({
+                            ticket: ticket,
+                            openTime: openTimeStr,
+                            closeTime: closeTimeStr,
+                            dateObj: dateObj,
+                            openHour: taiwanHour,
+                            session: getTaiwanSessionByHour(taiwanHour),
+                            type: type,
+                            lots: lots,
+                            symbol: symbol,
+                            grossProfit: Math.round(profitVal * 100) / 100,
+                            commission: Math.round(commVal * 100) / 100,
+                            swap: Math.round(swapVal * 100) / 100,
+                            netProfit: Math.round(netProfit * 100) / 100
+                        });
+                    }
+                }
+            });
+
+            return trades;
+        }
+
+        function calculateAndRender() {
+            const combinedSessions = computeSessionsForTrades(allTrades);
+            const rangeInfo = getReportDateRangeAndDays(allTrades);
+            const combinedDays = rangeInfo.days;
+            const globalStartDate = rangeInfo.startDate;
+            const globalEndDate = rangeInfo.endDate;
+
+            renderKPIs(allTrades, combinedSessions, globalStartDate, globalEndDate);
+            renderSessionTable('session-table-body', combinedSessions, combinedDays);
+            renderWeeklyTable();
+            renderIndividualFileReports();
+        }
+
+        function renderWeeklyTable() {
+            const tbody = document.getElementById('weekly-table-body');
+            if (!tbody) return;
+            tbody.innerHTML = '';
+
+            if (allTrades.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-slate-400 font-sans">尚未載入資料，請上傳 HTML 交易報告</td></tr>`;
+                return;
+            }
+
+            // 按台灣時間開倉日期分組至各週 (週一至週五/週日)
+            const weeksMap = {};
+
+            allTrades.forEach(t => {
+                if (!t.dateObj || !t.dateObj.taiwanDate) return;
+                const d = t.dateObj.taiwanDate;
+                
+                // 算出當週週一的 Date
+                const day = d.getUTCDay(); // 0 is Sun, 1 is Mon...
+                const diffToMon = (day === 0 ? -6 : 1 - day); // 如果是週日算上週日或推算至當週一
+                const mon = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + diffToMon));
+                const fri = new Date(Date.UTC(mon.getUTCFullYear(), mon.getUTCMonth(), mon.getUTCDate() + 4));
+
+                const monStr = `${mon.getUTCFullYear()}-${String(mon.getUTCMonth()+1).padStart(2,'0')}-${String(mon.getUTCDate()).padStart(2,'0')}`;
+                const weekKey = monStr;
+
+                if (!weeksMap[weekKey]) {
+                    weeksMap[weekKey] = {
+                        monDate: mon,
+                        friDate: fri,
+                        trades: []
+                    };
+                }
+                weeksMap[weekKey].trades.push(t);
+            });
+
+            // 依週別降序或升序排列 (從早到晚排序)
+            const sortedWeekKeys = Object.keys(weeksMap).sort();
+
+            sortedWeekKeys.forEach(weekKey => {
+                const weekGroup = weeksMap[weekKey];
+                const trades = weekGroup.trades;
+                const rangeInfo = getReportDateRangeAndDays(trades);
+                const actualDays = rangeInfo.days;
+
+                const sessions = computeSessionsForTrades(trades);
+                
+                // 計算各餐級數 (normalizedProfit / actualDays)
+                const calcLevelVal = (normProfit) => actualDays > 0 ? (normProfit / actualDays) : 0;
+
+                const bkVal = calcLevelVal(sessions.breakfast.normalizedProfit);
+                const luVal = calcLevelVal(sessions.lunch.normalizedProfit);
+                const dnVal = calcLevelVal(sessions.dinner.normalizedProfit);
+                const lsVal = calcLevelVal(sessions.latesnack.normalizedProfit);
+
+                const totalNormProfit = sessions.breakfast.normalizedProfit + sessions.lunch.normalizedProfit + sessions.dinner.normalizedProfit + sessions.latesnack.normalizedProfit;
+                const totalLevelVal = calcLevelVal(totalNormProfit);
+
+                const formatCellVal = (val) => {
+                    const sign = val > 0 ? '+' : '';
+                    const cls = val > 0 ? 'text-emerald-700 font-bold' : (val < 0 ? 'text-rose-600 font-bold' : 'text-slate-600');
+                    return `<span class="${cls}">${sign}${val.toFixed(2)}</span>`;
+                };
+
+                const monDisplay = `${weekGroup.monDate.getUTCMonth() + 1}/${String(weekGroup.monDate.getUTCDate()).padStart(2, '0')}`;
+                const friDisplay = `${weekGroup.friDate.getUTCMonth() + 1}/${String(weekGroup.friDate.getUTCDate()).padStart(2, '0')}`;
+
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-amber-50/30 transition text-xs sm:text-sm font-semibold";
+                tr.innerHTML = `
+                    <td class="py-2.5 px-3 border border-slate-300 bg-amber-50/40 text-slate-800">
+                        ${monDisplay} ~ ${friDisplay}
+                    </td>
+                    <td class="py-2.5 px-3 border border-slate-300 font-bold text-slate-700">
+                        ${actualDays}
+                    </td>
+                    <td class="py-2.5 px-3 border border-slate-300 font-bold">
+                        ${formatCellVal(totalLevelVal)}
+                    </td>
+                    <td class="py-2.5 px-2 border border-slate-300">${formatCellVal(bkVal)}</td>
+                    <td class="py-2.5 px-2 border border-slate-300">${formatCellVal(luVal)}</td>
+                    <td class="py-2.5 px-2 border border-slate-300">${formatCellVal(dnVal)}</td>
+                    <td class="py-2.5 px-2 border border-slate-300">${formatCellVal(lsVal)}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function formatTaiwanDate(tDate) {
+            if (!tDate) return '--';
+            const y = tDate.getUTCFullYear();
+            const m = String(tDate.getUTCMonth() + 1).padStart(2, '0');
+            const d = String(tDate.getUTCDate()).padStart(2, '0');
+            const hh = String(tDate.getUTCHours()).padStart(2, '0');
+            const mm = String(tDate.getUTCMinutes()).padStart(2, '0');
+            return `${y}/${m}/${d} ${hh}:${mm}`;
+        }
+
+        function renderDetailedTradesTable() {
+            const tbody = document.getElementById('detailed-trades-tbody');
+            if (!tbody) return;
+            tbody.innerHTML = '';
+
+            if (filteredTradesList.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="10" class="py-8 text-center text-slate-400">沒有符合條件的交易紀錄</td></tr>`;
+                document.getElementById('trades-pagination-info').innerText = '顯示 0 筆，共 0 筆';
+                document.getElementById('trades-pagination-btns').innerHTML = '';
+                return;
+            }
+
+            const totalCount = filteredTradesList.length;
+            const totalPages = Math.ceil(totalCount / tradesPerPage);
+            if (currentTradePage > totalPages) currentTradePage = totalPages;
+            if (currentTradePage < 1) currentTradePage = 1;
+
+            const startIdx = (currentTradePage - 1) * tradesPerPage;
+            const endIdx = Math.min(startIdx + tradesPerPage, totalCount);
+            const pageTrades = filteredTradesList.slice(startIdx, endIdx);
+
+            const sessionBadgeMap = {
+                breakfast: { text: '早餐', class: 'bg-amber-100 text-amber-800 border-amber-200' },
+                lunch:     { text: '中餐', class: 'bg-blue-100 text-blue-800 border-blue-200' },
+                dinner:    { text: '晚餐', class: 'bg-rose-100 text-rose-800 border-rose-200' },
+                latesnack: { text: '宵夜', class: 'bg-purple-100 text-purple-800 border-purple-200' }
+            };
+
+            pageTrades.forEach((t, idx) => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50/80 transition";
+
+                const isBuy = t.type === 'BUY';
+                const typeClass = isBuy ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-rose-100 text-rose-800 border-rose-300';
+                const profitClass = t.netProfit > 0 ? 'text-emerald-600 font-bold' : (t.netProfit < 0 ? 'text-rose-600 font-bold' : 'text-slate-600');
+                const sessBadge = sessionBadgeMap[t.session] || { text: t.session, class: 'bg-slate-100 text-slate-700' };
+
+                const closeTimeTaiwanStr = t.closeTime ? formatTaiwanDate(parseTimeString(t.closeTime)?.taiwanDate) : '--';
+
+                tr.innerHTML = `
+                    <td class="py-3 px-4 text-slate-400 text-xs">${startIdx + idx + 1}</td>
+                    <td class="py-3 px-4 font-semibold text-slate-700">${t.ticket}</td>
+                    <td class="py-3 px-4">
+                        <span class="px-2 py-0.5 rounded text-[11px] font-medium border ${sessBadge.class}">${sessBadge.text}</span>
+                    </td>
+                    <td class="py-3 px-4 text-slate-700">${formatTaiwanDate(t.dateObj?.taiwanDate)}</td>
+                    <td class="py-3 px-4 text-slate-500">${closeTimeTaiwanStr}</td>
+                    <td class="py-3 px-4 font-bold text-amber-700">${t.symbol}</td>
+                    <td class="py-3 px-4">
+                        <span class="px-2 py-0.5 rounded text-[11px] font-bold border ${typeClass}">${t.type}</span>
+                    </td>
+                    <td class="py-3 px-4 font-mono">${t.lots.toFixed(2)}</td>
+                    <td class="py-3 px-4 font-mono text-slate-500">${(t.commission + t.swap).toFixed(2)}</td>
+                    <td class="py-3 px-4 font-mono ${profitClass}">${t.netProfit >= 0 ? '+' : ''}$${t.netProfit.toFixed(2)}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            // Pagination info
+            document.getElementById('trades-pagination-info').innerText = `顯示第 ${startIdx + 1} - ${endIdx} 筆，共 ${totalCount} 筆`;
+
+            // Pagination buttons
+            const btnsContainer = document.getElementById('trades-pagination-btns');
+            btnsContainer.innerHTML = '';
+
+            const prevBtn = document.createElement('button');
+            prevBtn.className = `px-2.5 py-1 rounded border border-slate-300 text-xs ${currentTradePage === 1 ? 'opacity-50 cursor-not-allowed' : 'hover:bg-slate-100'}`;
+            prevBtn.innerHTML = '<i class="fa-solid fa-chevron-left"></i>';
+            prevBtn.disabled = currentTradePage === 1;
+            prevBtn.onclick = () => { if (currentTradePage > 1) { currentTradePage--; renderDetailedTradesTable(); } };
+            btnsContainer.appendChild(prevBtn);
+
+            const maxVisiblePages = 5;
+            let startPage = Math.max(1, currentTradePage - 2);
+            let endPage = Math.min(totalPages, startPage + maxVisiblePages - 1);
+            if (endPage - startPage < maxVisiblePages - 1) {
+                startPage = Math.max(1, endPage - maxVisiblePages + 1);
+            }
+
+            for (let p = startPage; p <= endPage; p++) {
+                const pBtn = document.createElement('button');
+                pBtn.className = `px-3 py-1 rounded border text-xs font-medium ${p === currentTradePage ? 'bg-brand-600 text-white border-brand-600' : 'border-slate-300 hover:bg-slate-100 text-slate-700'}`;
+                pBtn.innerText = p;
+                pBtn.onclick = () => { currentTradePage = p; renderDetailedTradesTable(); };
+                btnsContainer.appendChild(pBtn);
+            }
+
+            const nextBtn = document.createElement('button');
+            nextBtn.className = `px-2.5 py-1 rounded border border-slate-300 text-xs ${currentTradePage === totalPages ? 'opacity-50 cursor-not-allowed' : 'hover:bg-slate-100'}`;
+            nextBtn.innerHTML = '<i class="fa-solid fa-chevron-right"></i>';
+            nextBtn.disabled = currentTradePage === totalPages;
+            nextBtn.onclick = () => { if (currentTradePage < totalPages) { currentTradePage++; renderDetailedTradesTable(); } };
+            btnsContainer.appendChild(nextBtn);
+        }
+
+        // Compute Hedge Pairings matching within 60s & opposite direction
+        function computeHedgePairings(trades) {
+            let doubleWin = 0;
+            let oneWinOneLoss = 0;
+            let doubleLoss = 0;
+            let dwProfit = 0;
+            let owolProfit = 0;
+            let dlProfit = 0;
+            let pairsList = [];
+
+            const sorted = [...trades].sort((a, b) => a.dateObj.serverDate - b.dateObj.serverDate);
+            const used = new Set();
+
+            for (let i = 0; i < sorted.length; i++) {
+                if (used.has(i)) continue;
+
+                for (let j = i + 1; j < sorted.length; j++) {
+                    if (used.has(j)) continue;
+
+                    const timeDiffSec = Math.abs(sorted[i].dateObj.serverDate - sorted[j].dateObj.serverDate) / 1000;
+                    if (timeDiffSec <= 60 && sorted[i].type !== sorted[j].type) {
+                        used.add(i);
+                        used.add(j);
+
+                        const t1 = sorted[i];
+                        const t2 = sorted[j];
+                        const p1 = t1.netProfit;
+                        const p2 = t2.netProfit;
+                        const sumP = p1 + p2;
+
+                        let category = '';
+                        // 修正分類邏輯：若兩筆一正一負則為一賺一賠 (Mixed)
+                        if (p1 > 0 && p2 > 0) {
+                            doubleWin++;
+                            dwProfit += sumP;
+                            category = 'doubleWin';
+                        } else if ((p1 > 0 && p2 < 0) || (p1 < 0 && p2 > 0)) {
+                            oneWinOneLoss++;
+                            owolProfit += sumP;
+                            category = 'oneWinOneLoss';
+                        } else {
+                            doubleLoss++;
+                            dlProfit += sumP;
+                            category = 'doubleLoss';
+                        }
+
+                        pairsList.push({
+                            t1: t1,
+                            t2: t2,
+                            category: category,
+                            combinedProfit: Math.round(sumP * 100) / 100
+                        });
+                        break;
+                    }
+                }
+            }
+
+            const totalGroups = doubleWin + oneWinOneLoss + doubleLoss;
+            const totalGroupProfit = dwProfit + owolProfit + dlProfit;
+
+            return {
+                doubleWin,
+                oneWinOneLoss,
+                doubleLoss,
+                dwProfit: Math.round(dwProfit * 100) / 100,
+                owolProfit: Math.round(owolProfit * 100) / 100,
+                dlProfit: Math.round(dlProfit * 100) / 100,
+                totalGroups,
+                totalGroupProfit: Math.round(totalGroupProfit * 100) / 100,
+                pairsList
+            };
+        }
+
+        function renderHedgeSection() {
+            const filterSession = document.getElementById('hedge-filter-session').value;
+            let targetTrades = allTrades;
+
+            if (filterSession !== 'all') {
+                targetTrades = allTrades.filter(t => t.session === filterSession);
+            }
+
+            const hedge = computeHedgePairings(targetTrades);
+            const totalG = hedge.totalGroups;
+
+            const dwPct = totalG > 0 ? ((hedge.doubleWin / totalG) * 100).toFixed(1) : '0.0';
+            const owolPct = totalG > 0 ? ((hedge.oneWinOneLoss / totalG) * 100).toFixed(1) : '0.0';
+            const dlPct = totalG > 0 ? ((hedge.doubleLoss / totalG) * 100).toFixed(1) : '0.0';
+
+            document.getElementById('hedge-kpi-dw').innerText = `${hedge.doubleWin} 組 (${dwPct}%)`;
+            document.getElementById('hedge-kpi-dw-profit').innerText = `淨利: ${hedge.dwProfit >= 0 ? '+' : ''}$${hedge.dwProfit.toFixed(2)}`;
+
+            document.getElementById('hedge-kpi-owol').innerText = `${hedge.oneWinOneLoss} 組 (${owolPct}%)`;
+            document.getElementById('hedge-kpi-owol-profit').innerText = `淨利: ${hedge.owolProfit >= 0 ? '+' : ''}$${hedge.owolProfit.toFixed(2)}`;
+
+            document.getElementById('hedge-kpi-dl').innerText = `${hedge.doubleLoss} 組 (${dlPct}%)`;
+            document.getElementById('hedge-kpi-dl-profit').innerText = `淨利: ${hedge.dlProfit >= 0 ? '+' : ''}$${hedge.dlProfit.toFixed(2)}`;
+
+            document.getElementById('hedge-kpi-total').innerText = `${totalG} 組`;
+            document.getElementById('hedge-kpi-total-profit').innerText = `配對淨利總計: ${hedge.totalGroupProfit >= 0 ? '+' : ''}$${hedge.totalGroupProfit.toFixed(2)}`;
+
+            const tbody = document.getElementById('hedge-pairs-tbody');
+            if (!tbody) return;
+            tbody.innerHTML = '';
+
+            if (hedge.pairsList.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400">目前沒有符合的對沖配對交易</td></tr>`;
+                return;
+            }
+
+            hedge.pairsList.forEach((pair, idx) => {
+                const badgeClass = pair.category === 'doubleWin' 
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300' 
+                    : (pair.category === 'oneWinOneLoss' ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-rose-100 text-rose-800 border-rose-300');
+                
+                const badgeText = pair.category === 'doubleWin' 
+                    ? '雙賺組合 (Win-Win)' 
+                    : (pair.category === 'oneWinOneLoss' ? '一賺一賠 (Mixed)' : '雙巴組合 (Loss-Loss)');
+
+                const p1Class = pair.t1.netProfit >= 0 ? 'text-emerald-600 font-bold' : 'text-rose-500 font-bold';
+                const p2Class = pair.t2.netProfit >= 0 ? 'text-emerald-600 font-bold' : 'text-rose-500 font-bold';
+                const combinedClass = pair.combinedProfit >= 0 ? 'text-emerald-600 font-bold' : 'text-rose-600 font-bold';
+
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50/80 transition";
+                tr.innerHTML = `
+                    <td class="py-3 px-6 font-bold text-slate-700">#${idx + 1}</td>
+                    <td class="py-3 px-4 text-xs">
+                        <div class="font-semibold text-slate-700">${pair.t1.dateObj.rawServerTimeStr}</div>
+                        <div class="${p1Class}">${pair.t1.netProfit >= 0 ? '+' : ''}$${pair.t1.netProfit.toFixed(2)} (${pair.t1.symbol.toLowerCase()}, ${pair.t1.type}, ${pair.t1.lots}手)</div>
+                    </td>
+                    <td class="py-3 px-4 text-xs">
+                        <div class="font-semibold text-slate-700">${pair.t2.dateObj.rawServerTimeStr}</div>
+                        <div class="${p2Class}">${pair.t2.netProfit >= 0 ? '+' : ''}$${pair.t2.netProfit.toFixed(2)} (${pair.t2.symbol.toLowerCase()}, ${pair.t2.type}, ${pair.t2.lots}手)</div>
+                    </td>
+                    <td class="py-3 px-4">
+                        <span class="px-2.5 py-1 rounded-full text-xs font-semibold border ${badgeClass}">${badgeText}</span>
+                    </td>
+                    <td class="py-3 px-4 font-mono ${combinedClass}">
+                        ${pair.combinedProfit >= 0 ? '+' : ''}$${pair.combinedProfit.toFixed(2)}
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function computeSessionsForTrades(trades) {
+            const sessions = {
+                breakfast: { name: '早餐: 雪梨+東京盤 (台灣 05:00 - 14:59)', lots: 0, count: 0, wins: 0, losses: 0, netProfit: 0, normalizedProfit: 0, trades: [] },
+                lunch:     { name: '中餐: 獨倫敦盤 (台灣 15:00 - 19:59)', lots: 0, count: 0, wins: 0, losses: 0, netProfit: 0, normalizedProfit: 0, trades: [] },
+                dinner:    { name: '晚餐: 倫敦+紐約盤 (台灣 20:00 - 23:59)', lots: 0, count: 0, wins: 0, losses: 0, netProfit: 0, normalizedProfit: 0, trades: [] },
+                latesnack: { name: '宵夜: 單獨紐約盤 (台灣 00:00 - 04:59)', lots: 0, count: 0, wins: 0, losses: 0, netProfit: 0, normalizedProfit: 0, trades: [] }
+            };
+
+            trades.forEach(trade => {
+                const s = sessions[trade.session];
+                if (s) {
+                    s.count++;
+                    s.lots += trade.lots;
+                    s.netProfit += trade.netProfit;
+                    s.trades.push(trade);
+
+                    const normProfit = trade.lots > 0 ? (trade.netProfit * 0.01 / trade.lots) : trade.netProfit;
+                    s.normalizedProfit += normProfit;
+
+                    if (trade.netProfit > 0) s.wins++;
+                    else s.losses++;
+                }
+            });
+
+            Object.keys(sessions).forEach(k => {
+                sessions[k].netProfit = Math.round(sessions[k].netProfit * 100) / 100;
+                sessions[k].lots = Math.round(sessions[k].lots * 100) / 100;
+                sessions[k].normalizedProfit = Math.round(sessions[k].normalizedProfit * 100) / 100;
+            });
+
+            return sessions;
+        }
+
+        function calculateLevel(normalizedProfit, days) {
+            if (!days || days <= 0) return '--';
+            const levelVal = normalizedProfit / days;
+            const sign = levelVal > 0 ? '+' : '';
+            return `${sign}${levelVal.toFixed(2)} 級`;
+        }
+
+        function renderKPIs(trades, sessions, startDate, endDate) {
+            let totalTradesCount = trades.length;
+            let totalLots = trades.reduce((sum, t) => sum + t.lots, 0);
+            let totalNetProfit = trades.reduce((sum, t) => sum + t.netProfit, 0);
+            let totalWins = trades.filter(t => t.netProfit > 0).length;
+            let totalLosses = totalTradesCount - totalWins;
+
+            totalNetProfit = Math.round(totalNetProfit * 100) / 100;
+            totalLots = Math.round(totalLots * 100) / 100;
+
+            document.getElementById('kpi-total-trades').innerText = `${totalTradesCount} 筆`;
+            document.getElementById('kpi-total-lots').innerText = `總平倉手數: ${totalLots.toFixed(2)} 手`;
+            
+            const netProfitEl = document.getElementById('kpi-net-profit');
+            netProfitEl.innerText = `${totalNetProfit >= 0 ? '+' : ''}$${totalNetProfit.toFixed(2)}`;
+            netProfitEl.className = `text-xl sm:text-2xl font-bold ${totalNetProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
+
+            const avgTrade = totalTradesCount > 0 ? (totalNetProfit / totalTradesCount) : 0;
+            document.getElementById('kpi-avg-trade').innerText = `均筆損益: ${avgTrade >= 0 ? '+' : ''}$${avgTrade.toFixed(2)}`;
+
+            const symbolEl = document.getElementById('kpi-symbol');
+            const symbolSubEl = document.getElementById('kpi-symbol-sub');
+            const allSymbols = Array.from(new Set(trades.map(t => t.symbol))).filter(Boolean);
+
+            if (allSymbols.length > 0) {
+                symbolEl.innerText = allSymbols.length === 1 ? allSymbols[0] : `${allSymbols[0]} 等 ${allSymbols.length} 種`;
+                symbolEl.title = allSymbols.join(', ');
+                symbolSubEl.innerText = allSymbols.join(', ');
+            } else {
+                symbolEl.innerText = '--';
+                symbolEl.title = '--';
+                symbolSubEl.innerText = '交易商品清單';
+            }
+
+            const rangeInfo = getReportDateRangeAndDays(trades);
+            const actualDays = rangeInfo.days;
+
+            const sortedByProfit = Object.values(sessions).sort((a, b) => b.netProfit - a.netProfit);
+            const bestSession = sortedByProfit[0];
+            if (totalTradesCount > 0 && bestSession && bestSession.netProfit > 0) {
+                const sessionShortName = bestSession.name.split(':')[0];
+                document.getElementById('kpi-best-session').innerText = sessionShortName;
+                document.getElementById('kpi-best-profit').innerText = `收益: +$${bestSession.netProfit.toFixed(2)}`;
+                const bestLevelStr = calculateLevel(bestSession.normalizedProfit, actualDays);
+                document.getElementById('kpi-best-level').innerText = `EA級數: ${bestLevelStr}`;
+            } else {
+                document.getElementById('kpi-best-session').innerText = '--';
+                document.getElementById('kpi-best-profit').innerText = `收益: $0.00`;
+                document.getElementById('kpi-best-level').innerText = `EA級數: --`;
+            }
+
+            const overallWinRate = totalTradesCount > 0 ? ((totalWins / totalTradesCount) * 100).toFixed(2) : '0.00';
+
+            if (startDate && endDate) {
+                const formatDateStr = (d) => `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}`;
+                document.getElementById('kpi-date-range').innerText = `${formatDateStr(startDate)} ~ ${formatDateStr(endDate)}`;
+            } else {
+                document.getElementById('kpi-date-range').innerText = '-- ~ --';
+            }
+            document.getElementById('kpi-win-loss').innerText = `實際交易日 ${actualDays} 天 | 勝率: ${overallWinRate}% (${totalWins}勝/${totalLosses}敗)`;
+
+            const brokerEl = document.getElementById('kpi-broker');
+            const brokerSubEl = document.getElementById('kpi-broker-sub');
+
+            if (fileReports.length > 0) {
+                const brokers = Array.from(new Set(fileReports.map(r => r.broker)));
+                if (brokers.length === 1) {
+                    brokerEl.innerText = brokers[0];
+                    brokerEl.title = brokers[0];
+                    brokerSubEl.innerText = '平台伺服器';
+                } else {
+                    brokerEl.innerText = `${brokers[0]} 等 ${brokers.length} 間`;
+                    brokerEl.title = brokers.join(', ');
+                    brokerSubEl.innerText = `含 ${brokers.length} 個不同券商`;
+                }
+            } else {
+                brokerEl.innerText = '--';
+                brokerEl.title = '--';
+                brokerSubEl.innerText = '平台伺服器';
+            }
+        }
+
+        function renderSessionTable(elementId, sessions, totalDays) {
+            const tbody = typeof elementId === 'string' ? document.getElementById(elementId) : elementId;
+            if (!tbody) return;
+            tbody.innerHTML = '';
+
+            const keys = ['breakfast', 'lunch', 'dinner', 'latesnack'];
+            const labels = {
+                breakfast: { title: '早餐: 雪梨+東京盤 (台灣 05:00 - 14:59)', icon: 'fa-mug-hot text-amber-500' },
+                lunch:     { title: '中餐: 獨倫敦盤 (台灣 15:00 - 19:59)', icon: 'fa-utensils text-blue-500' },
+                dinner:    { title: '晚餐: 倫敦+紐約盤 (台灣 20:00 - 23:59)', icon: 'fa-plate-wheat text-rose-500' },
+                latesnack: { title: '宵夜: 單獨紐約盤 (台灣 00:00 - 04:59)', icon: 'fa-moon text-purple-500' }
+            };
+
+            let totalLots = 0;
+            let totalCount = 0;
+            let totalWins = 0;
+            let totalLosses = 0;
+            let totalNetProfit = 0;
+            let totalNormalizedProfit = 0;
+            let allSessionTrades = [];
+
+            keys.forEach(k => {
+                const s = sessions[k];
+                totalLots += s.lots;
+                totalCount += s.count;
+                totalWins += s.wins;
+                totalLosses += s.losses;
+                totalNetProfit += s.netProfit;
+                totalNormalizedProfit += s.normalizedProfit;
+                allSessionTrades.push(...s.trades);
+
+                const winRate = s.count > 0 ? ((s.wins / s.count) * 100).toFixed(2) : '0.00';
+                const profitClass = s.netProfit > 0 ? 'text-emerald-600 font-bold' : (s.netProfit < 0 ? 'text-rose-600 font-bold' : 'text-slate-600');
+
+                const hedge = computeHedgePairings(s.trades);
+                const dwPct = hedge.totalGroups > 0 ? ((hedge.doubleWin / hedge.totalGroups) * 100).toFixed(1) : '0.0';
+                const owolPct = hedge.totalGroups > 0 ? ((hedge.oneWinOneLoss / hedge.totalGroups) * 100).toFixed(1) : '0.0';
+                const dlPct = hedge.totalGroups > 0 ? ((hedge.doubleLoss / hedge.totalGroups) * 100).toFixed(1) : '0.0';
+
+                const levelStr = calculateLevel(s.normalizedProfit, totalDays);
+                const levelVal = totalDays ? (s.normalizedProfit / totalDays) : 0;
+                const levelClass = levelVal > 0 ? 'text-emerald-600 font-bold' : (levelVal < 0 ? 'text-rose-600 font-bold' : 'text-slate-600');
+
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50/80 transition";
+                tr.innerHTML = `
+                    <td class="py-4 px-6 font-semibold text-slate-800 flex items-center gap-2">
+                        <i class="fa-solid ${labels[k].icon}"></i>
+                        ${labels[k].title}
+                    </td>
+                    <td class="py-4 px-4 font-mono font-medium">${s.count} 筆</td>
+                    <td class="py-4 px-4"><span class="text-emerald-600 font-medium">${s.wins} 勝</span> / <span class="text-rose-500">${s.losses} 敗</span></td>
+                    <td class="py-4 px-4 text-xs font-mono">
+                        <div class="text-emerald-600">雙賺: ${hedge.doubleWin} 組 (${dwPct}%)</div>
+                        <div class="text-amber-600">一賺一賠: ${hedge.oneWinOneLoss} 組 (${owolPct}%)</div>
+                        <div class="text-rose-500">雙巴: ${hedge.doubleLoss} 組 (${dlPct}%)</div>
+                    </td>
+                    <td class="py-4 px-4 font-mono">${winRate}%</td>
+                    <td class="py-4 px-4 font-mono ${profitClass}">${s.netProfit >= 0 ? '+' : ''}$${s.netProfit.toFixed(2)}</td>
+                    <td class="py-4 px-4 font-mono ${levelClass}">${levelStr}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            totalNetProfit = Math.round(totalNetProfit * 100) / 100;
+            totalLots = Math.round(totalLots * 100) / 100;
+            const totalWinRate = totalCount > 0 ? ((totalWins / totalCount) * 100).toFixed(2) : '0.00';
+            const totalProfitClass = totalNetProfit > 0 ? 'text-emerald-600 font-bold' : (totalNetProfit < 0 ? 'text-rose-600 font-bold' : 'text-slate-600');
+
+            const totalHedge = computeHedgePairings(allSessionTrades);
+            const tDwPct = totalHedge.totalGroups > 0 ? ((totalHedge.doubleWin / totalHedge.totalGroups) * 100).toFixed(1) : '0.0';
+            const tOwolPct = totalHedge.totalGroups > 0 ? ((totalHedge.oneWinOneLoss / totalHedge.totalGroups) * 100).toFixed(1) : '0.0';
+            const tDlPct = totalHedge.totalGroups > 0 ? ((totalHedge.doubleLoss / totalHedge.totalGroups) * 100).toFixed(1) : '0.0';
+
+            const totalLevelStr = calculateLevel(totalNormalizedProfit, totalDays);
+            const totalLevelVal = totalDays ? (totalNormalizedProfit / totalDays) : 0;
+            const totalLevelClass = totalLevelVal > 0 ? 'text-emerald-600 font-bold' : (totalLevelVal < 0 ? 'text-rose-600 font-bold' : 'text-slate-600');
+
+            const totalTr = document.createElement('tr');
+            totalTr.className = "bg-slate-100 font-bold border-t-2 border-slate-300 text-slate-900";
+            totalTr.innerHTML = `
+                <td class="py-4 px-6 flex items-center gap-2 font-bold text-slate-900">
+                    <i class="fa-solid fa-calculator text-brand-600"></i>
+                    本表總計
+                </td>
+                <td class="py-4 px-4 font-mono">${totalCount} 筆</td>
+                <td class="py-4 px-4"><span class="text-emerald-600 font-bold">${totalWins} 勝</span> / <span class="text-rose-500 font-bold">${totalLosses} 敗</span></td>
+                <td class="py-4 px-4 text-xs font-mono">
+                    <div class="text-emerald-700">雙賺: ${totalHedge.doubleWin} 組 (${tDwPct}%)</div>
+                    <div class="text-amber-700">一賺一賠: ${totalHedge.oneWinOneLoss} 組 (${tOwolPct}%)</div>
+                    <div class="text-rose-600">雙巴: ${totalHedge.doubleLoss} 組 (${tDlPct}%)</div>
+                </td>
+                <td class="py-4 px-4 font-mono">${totalWinRate}%</td>
+                <td class="py-4 px-4 font-mono ${totalProfitClass}">${totalNetProfit >= 0 ? '+' : ''}$${totalNetProfit.toFixed(2)}</td>
+                <td class="py-4 px-4 font-mono ${totalLevelClass}">${totalLevelStr}</td>
+            `;
+            tbody.appendChild(totalTr);
+        }
+
+        function renderIndividualFileReports() {
+            const section = document.getElementById('individual-reports-section');
+            const container = document.getElementById('individual-reports-container');
+            if (!section || !container) return;
+
+            if (fileReports.length <= 1) {
+                section.classList.add('hidden');
+                container.innerHTML = '';
+                return;
+            }
+
+            section.classList.remove('hidden');
+            container.innerHTML = '';
+
+            fileReports.forEach((report, idx) => {
+                const sessions = computeSessionsForTrades(report.trades);
+                const rangeInfo = getReportDateRangeAndDays(report.trades);
+                const totalDays = rangeInfo.days;
+                const reportNetProfit = report.trades.reduce((sum, t) => sum + t.netProfit, 0);
+
+                const card = document.createElement('div');
+                card.className = "bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden";
+                const tableId = `file-session-tbody-${idx}`;
+
+                const isReal = report.accountType.includes('Real');
+                const isDemo = report.accountType.includes('Demo');
+                const typeBadgeClass = isReal 
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300' 
+                    : (isDemo ? 'bg-purple-100 text-purple-800 border-purple-300' : 'bg-slate-100 text-slate-700 border-slate-300');
+
+                const symbolsStr = report.symbols ? report.symbols.join(', ') : 'XAUUSD';
+
+                card.innerHTML = `
+                    <div class="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="w-6 h-6 rounded-full bg-brand-100 text-brand-700 font-bold text-xs flex items-center justify-center">${idx + 1}</span>
+                            <h3 class="font-bold text-slate-800 text-sm flex items-center gap-1.5">
+                                <i class="fa-solid fa-file-code text-brand-500"></i>
+                                HTML 報告 #${idx + 1}
+                            </h3>
+                            <span class="px-2 py-0.5 text-xs rounded border bg-amber-50 text-amber-800 border-amber-200 font-medium">
+                                <i class="fa-solid fa-coins text-amber-600 mr-1"></i>${symbolsStr}
+                            </span>
+                            <span class="px-2 py-0.5 text-xs rounded border bg-slate-100 text-slate-700 border-slate-200 font-medium">
+                                <i class="fa-solid fa-building text-slate-500 mr-1"></i>${report.broker}
+                            </span>
+                            <span class="px-2 py-0.5 text-xs rounded border font-medium ${typeBadgeClass}">
+                                <i class="fa-solid ${isReal ? 'fa-shield-halved' : 'fa-vial'} mr-1"></i>${report.accountType}
+                            </span>
+                            <span class="text-xs text-slate-500 font-mono font-medium">(交易單數: ${report.trades.length} 筆，台灣實際交易日 ${totalDays} 天)</span>
+                        </div>
+                        <span class="text-sm font-bold font-mono ${reportNetProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}">
+                            淨收益: ${reportNetProfit >= 0 ? '+' : ''}$${reportNetProfit.toFixed(2)} USD
+                        </span>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse text-sm">
+                            <thead>
+                                <tr class="bg-slate-100/50 text-slate-600 border-b border-slate-200 font-semibold text-xs uppercase">
+                                    <th class="py-3 px-6">交易時段 (台灣時間)</th>
+                                    <th class="py-3 px-4">交易筆數</th>
+                                    <th class="py-3 px-4">勝 / 敗</th>
+                                    <th class="py-3 px-4">對沖組合 (雙賺/一賺一賠/雙巴)</th>
+                                    <th class="py-3 px-4">勝率 (%)</th>
+                                    <th class="py-3 px-4">淨盈利 (USD)</th>
+                                    <th class="py-3 px-4">EA 獲利能力級數</th>
+                                </tr>
+                            </thead>
+                            <tbody id="${tableId}" class="divide-y divide-slate-100 font-mono text-xs sm:text-sm">
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+
+                container.appendChild(card);
+                renderSessionTable(tableId, sessions, totalDays);
+            });
+        }
+
+        function copyFormattedReport() {
+            let reportText = `交易時段績效統計總報告 (依台灣時間 4 時段分類)\n========================================\n`;
+
+            const allSymbols = Array.from(new Set(allTrades.map(t => t.symbol))).filter(Boolean);
+            const symbolsStr = allSymbols.length > 0 ? allSymbols.join(', ') : 'XAUUSD';
+
+            if (fileReports.length > 0) {
+                const brokers = Array.from(new Set(fileReports.map(r => r.broker))).join(', ');
+                const accountTypes = Array.from(new Set(fileReports.map(r => r.accountType))).join(', ');
+                reportText += `• 交易標的物: ${symbolsStr}\n• 交易券商: ${brokers}\n• 帳戶類型: ${accountTypes}\n========================================\n\n`;
+            } else {
+                reportText += `• 交易標的物: ${symbolsStr}\n========================================\n\n`;
+            }
+
+            const combinedSessions = computeSessionsForTrades(allTrades);
+            const combinedRange = getReportDateRangeAndDays(allTrades);
+            const combinedDays = combinedRange.days;
+
+            if (fileReports.length > 1) {
+                reportText += `一、各單一檔案獨立統計：\n----------------------------------------\n`;
+                fileReports.forEach((rep, i) => {
+                    const s = computeSessionsForTrades(rep.trades);
+                    const rangeInfo = getReportDateRangeAndDays(rep.trades);
+                    const days = rangeInfo.days;
+                    const repSymbols = rep.symbols ? rep.symbols.join(', ') : 'XAUUSD';
+                    reportText += `【HTML 報告 #${i + 1}】 | 標的物: ${repSymbols} | 台灣實際交易日 ${days} 天\n`;
+                    reportText += `  • 早餐 (雪梨+東京): ${s.breakfast.netProfit >= 0 ? '+' : ''}$${s.breakfast.netProfit.toFixed(2)} USD (${s.breakfast.count}筆 | ${calculateLevel(s.breakfast.normalizedProfit, days)})\n`;
+                    reportText += `  • 中餐 (獨倫敦盤): ${s.lunch.netProfit >= 0 ? '+' : ''}$${s.lunch.netProfit.toFixed(2)} USD (${s.lunch.count}筆 | ${calculateLevel(s.lunch.normalizedProfit, days)})\n`;
+                    reportText += `  • 晚餐 (倫敦+紐約): ${s.dinner.netProfit >= 0 ? '+' : ''}$${s.dinner.netProfit.toFixed(2)} USD (${s.dinner.count}筆 | ${calculateLevel(s.dinner.normalizedProfit, days)})\n`;
+                    reportText += `  • 宵夜 (單獨紐約盤): ${s.latesnack.netProfit >= 0 ? '+' : ''}$${s.latesnack.netProfit.toFixed(2)} USD (${s.latesnack.count}筆 | ${calculateLevel(s.latesnack.normalizedProfit, days)})\n\n`;
+                });
+                reportText += `二、所有檔案合併累積總計 (台灣實際交易日 ${combinedDays} 天)：\n----------------------------------------\n`;
+            } else {
+                reportText += `時段績效匯整 (台灣實際交易日 ${combinedDays} 天)：\n----------------------------------------\n`;
+            }
+
+            reportText += `1. 早餐: 雪梨+東京盤 (台灣 05:00 - 14:59)
+   淨收益: ${combinedSessions.breakfast.netProfit >= 0 ? '+' : ''}$${combinedSessions.breakfast.netProfit.toFixed(2)} USD | 筆數: ${combinedSessions.breakfast.count} 筆 | EA級數: ${calculateLevel(combinedSessions.breakfast.normalizedProfit, combinedDays)}
+
+2. 中餐: 獨倫敦盤 (台灣 15:00 - 19:59)
+   淨收益: ${combinedSessions.lunch.netProfit >= 0 ? '+' : ''}$${combinedSessions.lunch.netProfit.toFixed(2)} USD | 筆數: ${combinedSessions.lunch.count} 筆 | EA級數: ${calculateLevel(combinedSessions.lunch.normalizedProfit, combinedDays)}
+
+3. 晚餐: 倫敦+紐約盤 (台灣 20:00 - 23:59)
+   淨收益: ${combinedSessions.dinner.netProfit >= 0 ? '+' : ''}$${combinedSessions.dinner.netProfit.toFixed(2)} USD | 筆數: ${combinedSessions.dinner.count} 筆 | EA級數: ${calculateLevel(combinedSessions.dinner.normalizedProfit, combinedDays)}
+
+4. 宵夜: 單獨紐約盤 (台灣 00:00 - 04:59)
+   淨收益: ${combinedSessions.latesnack.netProfit >= 0 ? '+' : ''}$${combinedSessions.latesnack.netProfit.toFixed(2)} USD | 筆數: ${combinedSessions.latesnack.count} 筆 | EA級數: ${calculateLevel(combinedSessions.latesnack.normalizedProfit, combinedDays)}`;
+
+            const textarea = document.createElement('textarea');
+            textarea.value = reportText;
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                showToast('已成功複製動態分析報告文字至剪貼簿！', 'success');
+            } catch (err) {
+                showToast('複製失敗，請手動選取文字複製', 'error');
+            }
+            document.body.removeChild(textarea);
+        }
+
+        function exportReportToImage() {
+            const targetElement = document.querySelector('main');
+            if (!targetElement) return;
+
+            showToast('正在生成圖片中，請稍候...', 'info');
+
+            html2canvas(targetElement, {
+                scale: 2,
+                useCORS: true,
+                backgroundColor: '#f8fafc'
+            }).then(canvas => {
+                const link = document.createElement('a');
+                const now = new Date();
+                const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
+                link.download = `交易時段績效統計報告_${dateStr}.png`;
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+                showToast('圖片已成功匯出與下載！', 'success');
+            }).catch(err => {
+                console.error('Export image error:', err);
+                showToast('匯出圖片時發生錯誤，請重試', 'error');
+            });
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+
+            const bgColors = {
+                success: 'bg-emerald-600 text-white',
+                error: 'bg-rose-600 text-white',
+                warning: 'bg-amber-500 text-white',
+                info: 'bg-slate-800 text-white'
+            };
+
+            const icons = {
+                success: 'fa-circle-check',
+                error: 'fa-circle-xmark',
+                warning: 'fa-triangle-exclamation',
+                info: 'fa-circle-info'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-lg shadow-lg text-xs font-medium ${bgColors[type]} transition-all duration-300 transform translate-y-2 opacity-0`;
+            toast.innerHTML = `<i class="fa-solid ${icons[type]} text-sm"></i> <span>${message}</span>`;
+
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            }, 10);
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
